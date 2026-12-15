@@ -12,28 +12,61 @@ def _sieve(limit):
     return [i for i in range(limit + 1) if bs[i]]
 
 
-PRIMES = _sieve(1000)
-BASES = (2, 325, 9375, 28178, 450775, 9780504, 1795265022)
+def _chunks(primes, max_bits=1024):
+    chunks = []
+    cur = []
+    prod = 1
+    for p in primes:
+        if cur and prod.bit_length() + p.bit_length() > max_bits:
+            chunks.append((cur, prod))
+            cur = []
+            prod = 1
+        cur.append(p)
+        prod *= p
+    if cur:
+        chunks.append((cur, prod))
+    return chunks
+
+
+_ALL = _sieve(10000)
+PRE = _chunks([p for p in _ALL if p <= 1000])
+REST = _chunks([p for p in _ALL if p > 1000])
+PRE_SQ = 1000 * 1000
+FULL_SQ = 10000 * 10000
+
+# Deterministic Miller-Rabin base sets, each proven for its range:
+#   n < 4759123141        -> bases 2, 7, 61
+#   n < 2152302898747     -> bases 2, 3, 5, 7, 11
+#   n < 3474749660383     -> bases 2, 3, 5, 7, 11, 13
+#   n < 2^64              -> bases 2, 325, 9375, 28178, 450775,
+#                            9780504, 1795265022
+_BASES_64 = (2, 325, 9375, 28178, 450775, 9780504, 1795265022)
 
 
 def is_prime(n):
-    if n < 2:
-        return False
-    for p in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37):
-        if n % p == 0:
-            return n == p
+    if n < 4759123141:
+        bases = (2, 7, 61)
+    elif n < 2152302898747:
+        bases = (2, 3, 5, 7, 11)
+    elif n < 3474749660383:
+        bases = (2, 3, 5, 7, 11, 13)
+    else:
+        bases = _BASES_64
     d = n - 1
     s = (d & -d).bit_length() - 1
     d >>= s
-    for a in BASES:
-        if a % n == 0:
-            continue
+    nm1 = n - 1
+    for a in bases:
+        if a >= n:
+            a %= n
+            if a == 0:
+                continue
         x = pow(a, d, n)
-        if x == 1 or x == n - 1:
+        if x == 1 or x == nm1:
             continue
         for _ in range(s - 1):
             x = (x * x) % n
-            if x == n - 1:
+            if x == nm1:
                 break
         else:
             return False
@@ -41,15 +74,13 @@ def is_prime(n):
 
 
 def rho(n):
-    if n % 2 == 0:
-        return 2
+    _gcd = gcd
     c = 1
+    m = 128
     while True:
         y = 2
         r = 1
-        q = 1
         g = 1
-        m = 128
         x = y
         ys = y
         while g == 1:
@@ -59,11 +90,12 @@ def rho(n):
             k = 0
             while k < r and g == 1:
                 ys = y
+                q = 1
                 lim = m if m < r - k else r - k
                 for _ in range(lim):
                     y = (y * y + c) % n
-                    q = (q * abs(x - y)) % n
-                g = gcd(q, n)
+                    q = q * (x - y) % n
+                g = _gcd(q, n)
                 k += m
             r <<= 1
             if r > (1 << 24):
@@ -73,41 +105,64 @@ def rho(n):
             g = 1
             while g == 1:
                 ys = (ys * ys + c) % n
-                g = gcd(abs(x - ys), n)
+                g = _gcd(x - ys, n)
             if g == n:
                 c += 1
                 continue
         return g
 
 
+def _extract(n, chunks, out):
+    _gcd = gcd
+    for primes, prod in chunks:
+        if n == 1:
+            break
+        p0 = primes[0]
+        if p0 * p0 > n:
+            break
+        g = _gcd(n, prod)
+        if g > 1:
+            for p in primes:
+                if g % p == 0:
+                    while n % p == 0:
+                        out.append(p)
+                        n //= p
+                    if n == 1:
+                        break
+    return n
+
+
 def factorize(n):
     out = []
-    for p in PRIMES:
-        if p * p > n:
-            break
-        if n % p == 0:
-            while n % p == 0:
-                out.append(p)
-                n //= p
-            if n == 1:
-                break
+    n = _extract(n, PRE, out)
     if n > 1:
-        stack = [n]
-        while stack:
-            m = stack.pop()
-            if m == 1:
-                continue
-            r = isqrt(m)
-            if r * r == m:
-                stack.append(r)
-                stack.append(r)
-                continue
-            if is_prime(m):
-                out.append(m)
-            else:
-                d = rho(m)
-                stack.append(d)
-                stack.append(m // d)
+        if n < PRE_SQ or is_prime(n):
+            out.append(n)
+        else:
+            n = _extract(n, REST, out)
+            if n > 1:
+                if n < FULL_SQ:
+                    out.append(n)
+                else:
+                    stack = [n]
+                    while stack:
+                        m = stack.pop()
+                        if m == 1:
+                            continue
+                        if m < FULL_SQ:
+                            out.append(m)
+                            continue
+                        r = isqrt(m)
+                        if r * r == m:
+                            stack.append(r)
+                            stack.append(r)
+                            continue
+                        if is_prime(m):
+                            out.append(m)
+                        else:
+                            d = rho(m)
+                            stack.append(d)
+                            stack.append(m // d)
     out.sort()
     return out
 
