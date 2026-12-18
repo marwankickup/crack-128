@@ -332,13 +332,21 @@ def factor_all(xs):
     split_cache = {}
     p1_cache = {}
     fermat_cache = {}
+    prime_cache = {}
     while work:
         pool = []
         nxt = []
         for x, w in work:
             if w == 1:
                 continue
-            if w < TD_BOUND * TD_BOUND or is_prime(w):
+            if w < TD_BOUND * TD_BOUND:
+                results[x].append(w)
+                continue
+            wp = prime_cache.get(w)
+            if wp is None:
+                wp = is_prime(w)
+                prime_cache[w] = wp
+            if wp:
                 results[x].append(w)
                 continue
             pr = power_root(w)
